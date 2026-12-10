@@ -14,7 +14,10 @@ import {
   WorktreeLeaseManager,
   getCurrentHostIdentity,
   recoverStaleLease,
+  type CleanupLeaseOptions,
+  type PathIdentity,
 } from "./index.js";
+import { readPathIdentity } from "./lease-manager.js";
 
 interface CleanupFixture {
   readonly cases: Array<{
@@ -106,6 +109,21 @@ async function createLease(mode: "exclusive_write" | "read_only" = "exclusive_wr
     repoRoot,
     worktreePath: worktree.path,
   };
+}
+
+async function assertLeaseUnchanged(
+  context: Awaited<ReturnType<typeof createLease>>,
+  initialPathIdentity: PathIdentity,
+): Promise<void> {
+  expect(() => accessSync(context.worktreePath, constants.F_OK)).not.toThrow();
+  expect(await readPathIdentity(context.worktreePath)).toEqual(initialPathIdentity);
+  const stored = await context.manager.getStoredLeaseRecord(context.lease.id);
+  expect(stored?.status).toBe("active");
+  expect(stored?.lease.fencingToken).toBe(context.lease.fencingToken);
+  expect(stored?.lease.path).toBe(context.lease.path);
+  expect(stored?.lease.holder).toEqual(context.lease.holder);
+  expect(stored?.pathIdentity).toEqual(initialPathIdentity);
+  expect((await context.manager.inspectIncomplete()).pending).toEqual([]);
 }
 
 describe("cleanup", () => {
@@ -205,126 +223,137 @@ describe("cleanup", () => {
   });
   it("refuses mismatched-token, dirty, unknown, active-process, different-host, branch-divergent, and read-only cleanup attempts", async () => {
     const fixture = readFixture();
-    const blockedReasons = new Set<string>();
+    const expectedByCaseName = new Map(
+      fixture.cases.map((entry) => [entry.name, entry.expectedReason]),
+    );
+    const exclusive = await createLease();
+    const exclusivePathIdentity = await readPathIdentity(exclusive.worktreePath);
+    expect(exclusivePathIdentity).toBeDefined();
+    if (!exclusivePathIdentity) {
+      throw new Error("Expected exclusive worktree path identity");
+    }
 
-    const mismatch = await createLease();
-    blockedReasons.add(
-      (
-        await cleanupLeasedWorktree(mismatch.manager, mismatch.lease, {
+    const exclusiveRows: Array<{
+      readonly name: string;
+      readonly options: CleanupLeaseOptions;
+    }> = [
+      {
+        name: "fencing_token_mismatch",
+        options: {
           activeFencingToken: "wrong-token",
           currentHost: "display",
-          repoRoot: mismatch.repoRoot,
-          worktreePath: mismatch.worktreePath,
-        })
-      ).reason,
-    );
-
-    const dirty = await createLease();
-    blockedReasons.add(
-      (
-        await cleanupLeasedWorktree(dirty.manager, dirty.lease, {
-          activeFencingToken: dirty.lease.fencingToken,
+        },
+      },
+      {
+        name: "dirty_worktree",
+        options: {
+          activeFencingToken: exclusive.lease.fencingToken,
           currentHost: "display",
           dirtyState: "dirty",
-          repoRoot: dirty.repoRoot,
-          worktreePath: dirty.worktreePath,
-        })
-      ).reason,
-    );
-
-    const unknown = await createLease();
-    blockedReasons.add(
-      (
-        await cleanupLeasedWorktree(unknown.manager, unknown.lease, {
-          activeFencingToken: unknown.lease.fencingToken,
+        },
+      },
+      {
+        name: "unknown_dirty_state",
+        options: {
+          activeFencingToken: exclusive.lease.fencingToken,
           currentHost: "display",
           dirtyState: "unknown",
-          repoRoot: unknown.repoRoot,
-          worktreePath: unknown.worktreePath,
-        })
-      ).reason,
-    );
-
-    const active = await createLease();
-    blockedReasons.add(
-      (
-        await cleanupLeasedWorktree(active.manager, active.lease, {
-          activeFencingToken: active.lease.fencingToken,
+        },
+      },
+      {
+        name: "active_process",
+        options: {
+          activeFencingToken: exclusive.lease.fencingToken,
           currentHost: "display",
           processLiveness: {
             state: "alive",
-            processId: active.lease.holder.processId,
+            processId: exclusive.lease.holder.processId,
             holderHost: "display",
             currentHost: "display",
             sameHost: true,
           },
-          repoRoot: active.repoRoot,
-          worktreePath: active.worktreePath,
-        })
-      ).reason,
-    );
-
-    const differentHost = await createLease();
-    blockedReasons.add(
-      (
-        await cleanupLeasedWorktree(differentHost.manager, differentHost.lease, {
-          activeFencingToken: differentHost.lease.fencingToken,
+        },
+      },
+      {
+        name: "different_host",
+        options: {
+          activeFencingToken: exclusive.lease.fencingToken,
           currentHost: "display",
           processLiveness: {
             state: "different_host",
-            processId: differentHost.lease.holder.processId,
+            processId: exclusive.lease.holder.processId,
             holderHost: "remote-host",
             currentHost: "display",
             sameHost: false,
           },
-          repoRoot: differentHost.repoRoot,
-          worktreePath: differentHost.worktreePath,
-        })
-      ).reason,
-    );
-
-    const branchDiverged = await createLease();
-    blockedReasons.add(
-      (
-        await cleanupLeasedWorktree(branchDiverged.manager, branchDiverged.lease, {
-          activeFencingToken: branchDiverged.lease.fencingToken,
+        },
+      },
+      {
+        name: "branch_diverged",
+        options: {
+          activeFencingToken: exclusive.lease.fencingToken,
           currentHost: "display",
           processLiveness: {
             state: "missing",
-            processId: branchDiverged.lease.holder.processId,
+            processId: exclusive.lease.holder.processId,
             holderHost: "display",
             currentHost: "display",
             sameHost: true,
           },
           branchMatches: false,
-          repoRoot: branchDiverged.repoRoot,
-          worktreePath: branchDiverged.worktreePath,
-        })
-      ).reason,
-    );
+        },
+      },
+    ];
+
+    const checkedCaseNames: string[] = [];
+    for (const row of exclusiveRows) {
+      const result = await cleanupLeasedWorktree(
+        exclusive.manager,
+        exclusive.lease,
+        {
+          ...row.options,
+          repoRoot: exclusive.repoRoot,
+          worktreePath: exclusive.worktreePath,
+        },
+      );
+      expect(result.deleted).toBe(false);
+      expect(result.reason).toBe(expectedByCaseName.get(row.name));
+      await assertLeaseUnchanged(exclusive, exclusivePathIdentity);
+      checkedCaseNames.push(row.name);
+    }
 
     const readOnly = await createLease("read_only");
-    blockedReasons.add(
-      (
-        await cleanupLeasedWorktree(readOnly.manager, readOnly.lease, {
-          activeFencingToken: readOnly.lease.fencingToken,
-          currentHost: "display",
-          processLiveness: {
-            state: "missing",
-            processId: readOnly.lease.holder.processId,
-            holderHost: "display",
-            currentHost: "display",
-            sameHost: true,
-          },
-          repoRoot: readOnly.repoRoot,
-          worktreePath: readOnly.worktreePath,
-        })
-      ).reason,
-    );
+    const readOnlyPathIdentity = await readPathIdentity(readOnly.worktreePath);
+    expect(readOnlyPathIdentity).toBeDefined();
+    if (!readOnlyPathIdentity) {
+      throw new Error("Expected read-only worktree path identity");
+    }
 
-    expect(blockedReasons).toEqual(
-      new Set(fixture.cases.map((entry) => entry.expectedReason)),
+    const readOnlyResult = await cleanupLeasedWorktree(
+      readOnly.manager,
+      readOnly.lease,
+      {
+        activeFencingToken: readOnly.lease.fencingToken,
+        currentHost: "display",
+        processLiveness: {
+          state: "missing",
+          processId: readOnly.lease.holder.processId,
+          holderHost: "display",
+          currentHost: "display",
+          sameHost: true,
+        },
+        repoRoot: readOnly.repoRoot,
+        worktreePath: readOnly.worktreePath,
+      },
     );
+    expect(readOnlyResult.deleted).toBe(false);
+    expect(readOnlyResult.reason).toBe(
+      expectedByCaseName.get("read_only_reviewer"),
+    );
+    await assertLeaseUnchanged(readOnly, readOnlyPathIdentity);
+    checkedCaseNames.push("read_only_reviewer");
+
+    expect(checkedCaseNames).toEqual(fixture.cases.map((entry) => entry.name));
   }, 30_000);
 
   it("removes clean stale worktrees only when the active fencing token still matches", async () => {

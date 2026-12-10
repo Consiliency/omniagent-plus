@@ -2303,19 +2303,33 @@ describe("http provider", () => {
     expect(info.state).toBe("idle");
   });
 
-  it("caches stream-proven acceptance when the acknowledgement connection fails", async () => {
+  async function assertStreamProvenAcceptanceAcrossAckDisconnect(options: {
+    readonly agentId: string;
+    readonly assertActiveTurn?: boolean;
+    readonly createKey: string;
+    readonly failAcknowledgement: (
+      resolveAck: (response: Response) => void,
+      rejectAck: (error: Error) => void,
+    ) => void;
+    readonly message: string;
+    readonly responseId: string;
+    readonly sessionId: string;
+    readonly snapshotTitle: string;
+    readonly turnKey: string;
+  }): Promise<void> {
     const snapshot = {
       active_response_id: null,
-      agent_id: "agent-lost-ack",
+      agent_id: options.agentId,
       created_at: 1_780_272_000,
-      id: "session-lost-ack",
+      id: options.sessionId,
       items: [],
       pending_inputs: [],
       status: "idle",
-      title: "Lost acknowledgement",
+      title: options.snapshotTitle,
       updated_at: 1_780_272_001,
     };
     let postCount = 0;
+    let resolveAck!: (response: Response) => void;
     let rejectAck!: (error: Error) => void;
     let resolveHistoryReady!: () => void;
     let streamController!: ReadableStreamDefaultController<Uint8Array>;
@@ -2335,12 +2349,13 @@ describe("http provider", () => {
           streamController.enqueue(
             encoder.encode(
               `data: ${JSON.stringify({
-                response: { id: "response-lost-ack", status: "in_progress" },
+                response: { id: options.responseId, status: "in_progress" },
                 type: "response.created",
               })}\n\n`,
             ),
           );
-          return new Promise<Response>((_resolve, reject) => {
+          return new Promise<Response>((resolve, reject) => {
+            resolveAck = resolve;
             rejectAck = reject;
           });
         }
@@ -2365,7 +2380,7 @@ describe("http provider", () => {
     });
     const session = await provider.createSession({
       agentSpec: { kind: "named_agent", value: snapshot.agent_id },
-      idempotencyKey: "lost-ack-create",
+      idempotencyKey: options.createKey,
       runtime: "omnigent",
       targetHarness: "codex",
       title: snapshot.title,
@@ -2374,103 +2389,8 @@ describe("http provider", () => {
     const firstEvent = iterator.next();
     await historyReady;
     const request = {
-      idempotencyKey: "lost-ack-turn",
-      message: "accept before disconnect",
-      sessionId: session.id,
-    };
-
-    const firstSend = provider.sendTurn(request);
-    expect(await firstEvent).toEqual(
-      expect.objectContaining({
-        value: expect.objectContaining({
-          turnId: "response-lost-ack",
-          type: "runtime.turn.started",
-        }),
-      }),
-    );
-    rejectAck(new TypeError("acknowledgement connection lost"));
-    const first = await firstSend;
-    const second = await provider.sendTurn(request);
-
-    expect(first).toBe(second);
-    expect(first.turnId).toBe("response-lost-ack");
-    expect(postCount).toBe(1);
-    streamController.close();
-    await iterator.return?.();
-  });
-
-  it("keeps stream-proven acceptance when the acknowledgement body disconnects", async () => {
-    const snapshot = {
-      active_response_id: null,
-      agent_id: "agent-lost-ack-body",
-      created_at: 1_780_272_000,
-      id: "session-lost-ack-body",
-      items: [],
-      pending_inputs: [],
-      status: "idle",
-      title: "Lost acknowledgement body",
-      updated_at: 1_780_272_001,
-    };
-    let postCount = 0;
-    let resolveAck!: (response: Response) => void;
-    let resolveHistoryReady!: () => void;
-    let streamController!: ReadableStreamDefaultController<Uint8Array>;
-    const historyReady = new Promise<void>((resolve) => {
-      resolveHistoryReady = resolve;
-    });
-    const provider = createHttpProvider({
-      baseUrl: "http://127.0.0.1:4010",
-      fetch: async (input, init) => {
-        const url = String(input);
-        if (init?.method === "POST" && url.endsWith("/v1/sessions")) {
-          return new Response(JSON.stringify(snapshot));
-        }
-        if (init?.method === "POST") {
-          postCount += 1;
-          streamController.enqueue(
-            new TextEncoder().encode(
-              `data: ${JSON.stringify({
-                response: { id: "response-lost-ack-body", status: "in_progress" },
-                type: "response.created",
-              })}\n\n`,
-            ),
-          );
-          return new Promise<Response>((resolve) => {
-            resolveAck = resolve;
-          });
-        }
-        if (url.endsWith("/stream")) {
-          return new Response(
-            new ReadableStream<Uint8Array>({
-              start(controller) {
-                streamController = controller;
-              },
-            }),
-            { headers: { "content-type": "text/event-stream" } },
-          );
-        }
-        if (url.includes("/items")) {
-          resolveHistoryReady();
-          return new Response(
-            JSON.stringify({ data: [], first_id: null, has_more: false, last_id: null }),
-          );
-        }
-        return new Response(JSON.stringify(snapshot));
-      },
-    });
-    const session = await provider.createSession({
-      agentSpec: { kind: "named_agent", value: snapshot.agent_id },
-      idempotencyKey: "lost-ack-body-create",
-      runtime: "omnigent",
-      targetHarness: "codex",
-      title: snapshot.title,
-    });
-    const iterator = provider.streamEvents(session.id)[Symbol.asyncIterator]();
-    const firstEvent = iterator.next();
-    await historyReady;
-    const request = {
-      idempotencyKey: "lost-ack-body-turn",
-      message: "accept before body disconnect",
+      idempotencyKey: options.turnKey,
+      message: options.message,
       sessionId: session.id,
     };
 
@@ -2478,32 +2398,65 @@ describe("http provider", () => {
     await expect(firstEvent).resolves.toEqual(
       expect.objectContaining({
         value: expect.objectContaining({
-          turnId: "response-lost-ack-body",
+          turnId: options.responseId,
           type: "runtime.turn.started",
         }),
       }),
     );
-    resolveAck(
-      new Response(
-        new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.error(new TypeError("terminated"));
-          },
-        }),
-        { status: 202 },
-      ),
-    );
+    options.failAcknowledgement(resolveAck, rejectAck);
     const first = await firstSend;
     const second = await provider.sendTurn(request);
 
     expect(first).toBe(second);
-    expect(first.turnId).toBe("response-lost-ack-body");
+    expect(first.turnId).toBe(options.responseId);
     expect(postCount).toBe(1);
-    expect((await provider.getSessionInfo(session.id)).activeTurnId).toBe(
-      "response-lost-ack-body",
-    );
+    if (options.assertActiveTurn) {
+      expect((await provider.getSessionInfo(session.id)).activeTurnId).toBe(
+        options.responseId,
+      );
+    }
     streamController.close();
     await iterator.return?.();
+  }
+
+  it("caches stream-proven acceptance when the acknowledgement connection fails", async () => {
+    await assertStreamProvenAcceptanceAcrossAckDisconnect({
+      agentId: "agent-lost-ack",
+      createKey: "lost-ack-create",
+      failAcknowledgement: (_resolveAck, rejectAck) => {
+        rejectAck(new TypeError("acknowledgement connection lost"));
+      },
+      message: "accept before disconnect",
+      responseId: "response-lost-ack",
+      sessionId: "session-lost-ack",
+      snapshotTitle: "Lost acknowledgement",
+      turnKey: "lost-ack-turn",
+    });
+  });
+
+  it("keeps stream-proven acceptance when the acknowledgement body disconnects", async () => {
+    await assertStreamProvenAcceptanceAcrossAckDisconnect({
+      agentId: "agent-lost-ack-body",
+      assertActiveTurn: true,
+      createKey: "lost-ack-body-create",
+      failAcknowledgement: (resolveAck) => {
+        resolveAck(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.error(new TypeError("terminated"));
+              },
+            }),
+            { status: 202 },
+          ),
+        );
+      },
+      message: "accept before body disconnect",
+      responseId: "response-lost-ack-body",
+      sessionId: "session-lost-ack-body",
+      snapshotTitle: "Lost acknowledgement body",
+      turnKey: "lost-ack-body-turn",
+    });
   });
 
   it("keeps policy denial authoritative after pre-acknowledgement lifecycle", async () => {

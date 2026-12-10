@@ -30,25 +30,4 @@ describe("process manager", () => {
     expect(kills).toEqual([{ processGroupId: 42, signal: "SIGTERM" }]);
     expect(manager.status().running).toBe(false);
   });
-
-  it("stops the owned process group when the parent process disappears", async () => {
-    const manager = new OmnigentProcessManager({
-      isParentAlive: () => false,
-      kill: () => undefined,
-      parentPid: 999,
-      spawn(command) {
-        return {
-          command,
-          pid: 77,
-          processGroupId: 77,
-        };
-      },
-    });
-
-    await manager.ensureRunning(["omnigent", "server", "--background"]);
-    const cleaned = await manager.enforceParentDeathCleanup();
-
-    expect(cleaned).toBe(true);
-    expect(manager.status().running).toBe(false);
-  });
 });

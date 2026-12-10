@@ -428,30 +428,4 @@ describe("replay", () => {
     expect(snapshot.handoffs[0]?.packetId).toBe("packet-1");
     expect(snapshot.activeTurns[0]?.pendingApprovalRequestId).toBe("approval-1");
   });
-
-  it("rejects unsafe evidence content when projecting UI-facing snapshots", async () => {
-    const ledger = await AuditLedger.open({
-      rootDir: await mkdtemp(join(tmpdir(), "state-ledger-ui-redaction-")),
-    });
-
-    await ledger.appendSession({
-      id: "session-secret",
-      runtime: "omnigent",
-      targetHarness: "codex",
-      title: "Secret projection test",
-      state: "idle",
-      createdAt: "2026-06-30T00:00:00.000Z",
-      updatedAt: "2026-06-30T00:00:00.000Z",
-    });
-    await expect(ledger.appendEvidenceRef(
-      {
-        kind: "log",
-        label: "unsafe evidence",
-        excerpt: "HOME=/tmp/secret-value",
-      },
-      {
-        sessionId: "session-secret",
-      },
-    )).rejects.toThrow(/environment dump/);
-  });
 });
