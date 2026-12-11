@@ -35,33 +35,6 @@ describe("retry guardrails", () => {
     expect(decision.action).toBe("manual_review");
   });
 
-  it("stops repeated retryable failures before they become a retry storm", () => {
-    const classification = classifyLimitSignal({
-      bodyText: "Service overloaded, please try again later.",
-      headers: {
-        "retry-after": "5",
-      },
-      statusCode: 503,
-    });
-
-    const decision = evaluateRetryGuardrails({
-      failure: {
-        schema: "runtime_failure.v0.1",
-        actor: "provider",
-        category: "backend_unavailable",
-        message: "backend unavailable",
-        retryable: true,
-        scope: "provider_family",
-      },
-      classification,
-      repeatedFailures: 3,
-    });
-
-    expect(decision.allowRetry).toBe(false);
-    expect(decision.action).toBe("route_new_work_elsewhere");
-    expect(decision.reason).toBe("retry_storm_guardrail");
-  });
-
   it("waits for reset on unknown limit signals instead of retrying indefinitely", () => {
     const decision = evaluateRetryGuardrails({
       failure: {

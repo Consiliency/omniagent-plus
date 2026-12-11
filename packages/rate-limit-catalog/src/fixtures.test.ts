@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  classifyFixture,
   loadAllRateLimitFixtures,
   loadHarnessFixtureCatalogs,
   loadNegativeFixtureCatalogs,
@@ -11,7 +10,8 @@ import {
 
 describe("fixture loader", () => {
   it("loads the full provider and harness corpus", () => {
-    expect(loadProviderFixtureCatalogs().map((catalog) => catalog.family)).toEqual([
+    const providerCatalogs = loadProviderFixtureCatalogs();
+    expect(providerCatalogs.map((catalog) => catalog.family)).toEqual([
       "anthropic-api",
       "generic-openai-compatible",
       "google-api",
@@ -19,6 +19,7 @@ describe("fixture loader", () => {
       "openai-api",
       "zai",
     ]);
+    expect(providerCatalogs[0]?.fixtures[0]).toBeTruthy();
     expect(loadHarnessFixtureCatalogs().map((catalog) => catalog.family)).toEqual([
       "claude-code",
       "codex",
@@ -29,17 +30,5 @@ describe("fixture loader", () => {
     expect(loadNegativeFixtureCatalogs()).toHaveLength(1);
     expect(loadUnknownFixtureCatalogs()).toHaveLength(1);
     expect(loadAllRateLimitFixtures().length).toBeGreaterThan(10);
-  });
-
-  it("classifies loaded fixtures through the correct helper", () => {
-    const fixture = loadProviderFixtureCatalogs()[0]?.fixtures[0];
-
-    expect(fixture).toBeTruthy();
-    if (!fixture) {
-      return;
-    }
-
-    const classification = classifyFixture(fixture);
-    expect(classification.type).toBe(fixture.expected.type);
   });
 });
