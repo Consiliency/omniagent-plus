@@ -114,7 +114,10 @@ describe.sequential("admitted COORD SQL", () => {
       visited.push(lease.lease_id); cursor = { timestamp: lease.acquired_at, id: lease.lease_id };
     }
     expect(visited).toEqual([...ids].reverse());
-    for (let n = 0; n < 101; n += 1) await invoke("coordination_acquire_lease", acquire(prefix + "-hard-filter", "lease:" + prefix + ":soft:" + n.toString().padStart(3, "0"), "soft"));
+    // One psql launch for all 101 soft leases; they still sort ahead of the hard lease acquired afterwards.
+    await service(Array.from({ length: 101 }, (_, n) => "select public.coordination_acquire_lease(" +
+      json(acquire(prefix + "-hard-filter", "lease:" + prefix + ":soft:" + n.toString().padStart(3, "0"), "soft")) + ")").join("; "));
+    expect(await service(`select count(*) from public.coordination_current_leases where scope_selector=array['${prefix}-hard-filter'] and mode='soft' and state='active'`, true)).toBe("101");
     const hard = acquire(prefix + "-hard-filter", "lease:" + prefix + ":zzhard");
     await invoke("coordination_acquire_lease", hard);
     const hardOnly = await invoke("coordination_query_leases", { scope: hard.scope, mode: "hard", limit: 1 });
@@ -168,8 +171,9 @@ describe.sequential("admitted COORD SQL", () => {
       { type: "done", sender: "operator", scope, body: { nested: tooDeep } },
       ...[encodedDeep, '{"x":0,"x":' + encodedDeep + '}', encodedBoundary(61)].map((nested) => ({ type: "done", sender: "operator", scope, body: { nested } }))]) {
       await expect(invoke("coordination_send_message", input)).rejects.toThrow();
-      expect(await snapshot()).toBe(beforeInvalid);
     }
+    // Each call commits or rolls back on its own, so a row leaked by any rejected input is still present here.
+    expect(await snapshot()).toBe(beforeInvalid);
     await invoke("coordination_send_message", { type: "done", sender: "operator", scope });
     const normalized = JSON.parse(await service(`select json_build_object('column',to_char(created_at at time zone 'utc','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'payload',payload->>'created_at')
       from public.coordination_inbox_messages where message_id='${futureId}'`, true));
