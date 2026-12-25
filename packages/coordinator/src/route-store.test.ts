@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { AuditLedger } from "@omniagent-plus/state-ledger";
 
+import * as coordinator from "./index.js";
 import { listPersistedRouteDecisions, persistRouteDecision } from "./index.js";
 
 describe("route store", () => {
@@ -69,5 +70,7 @@ describe("route store", () => {
       excerpt: "metadata_only replay-safe explanation",
     });
     expect(stored).toEqual([persisted]);
+    // The sanitizer stays internal: it is not part of the public coordinator surface.
+    expect("sanitizeMetadataText" in coordinator).toBe(false);
   });
 });
