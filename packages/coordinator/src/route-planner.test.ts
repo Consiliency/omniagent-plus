@@ -107,6 +107,8 @@ describe("route planner", () => {
     expect(planned.decision.fallbackReason).toBe("fixed_window_usage_cap");
     expect(planned.decision.contextPortability).toBe("high");
     expect(planned.decision.launchGate?.action).toBe("allowed");
+    expect(planned.decision.launchGate?.routeDecisionPersisted).toBe(false);
+    expect(planned.decision.silentDowngrade).toBe(false);
   });
 
   it("waits for reset when the preferred provider is blocked and portability is low", () => {
@@ -134,6 +136,8 @@ describe("route planner", () => {
     expect(planned.decision.fallbackUsed).toBe(false);
     expect(planned.decision.contextPortability).toBe("low");
     expect(planned.decision.launchGate?.action).toBe("wait_for_reset");
+    expect(planned.decision.launchGate?.routeDecisionPersisted).toBe(false);
+    expect(planned.decision.silentDowngrade).toBe(false);
   });
 
   it("blocks unavailable hard coordination but allows unavailable soft coordination", () => {
