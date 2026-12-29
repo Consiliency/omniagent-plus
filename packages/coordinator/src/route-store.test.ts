@@ -73,4 +73,8 @@ describe("route store", () => {
     // The sanitizer stays internal: it is not part of the public coordinator surface.
     expect("sanitizeMetadataText" in coordinator).toBe(false);
   });
+
+  it("exports the documented interface freeze gate", () => {
+    expect(coordinator.coordinatorInterfaceFreezeGate).toBe("IF-0-COORDINATOR-9");
+  });
 });
