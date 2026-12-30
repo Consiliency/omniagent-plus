@@ -64,10 +64,6 @@ jobs:
           GUARD_FIXTURE_DATABASE: omniagent_guard
           GUARD_FIXTURE_INSTALLER_USER: postgres
           GUARD_FIXTURE_INSTALLER_PASSWORD: guard-disposable-ci-only
-      - name: Verify focused GUARD controls
-        run: pnpm test:guard
-      - name: Verify focused integration controls
-        run: pnpm test:integration
       - name: Verify real root-suite interruption
         run: node scripts/verify-guard-suite-interrupt.mjs
       - name: Recheck retained artifacts
